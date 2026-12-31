@@ -151,39 +151,32 @@ object OnlineMusicService {
             badge = "เชื่อมต่อในแอป"
         ),
         FreeMusicWebsite(
-            id = "pixabay",
-            name = "Pixabay Music",
-            subtitle = "เพลง MP3 ฟรีไม่มีลิขสิทธิ์ โหลดใส่ USB ได้เลย",
-            url = "https://pixabay.com/music/",
+            id = "soundimage",
+            name = "Soundimage Free Music",
+            subtitle = "เพลงและดนตรีบรรเลง MP3 ฟรี โหลดใส่ USB ได้เลย",
+            url = "https://soundimage.org/",
             badge = "MP3 ฟรี"
         ),
         FreeMusicWebsite(
             id = "fma",
             name = "Free Music Archive",
             subtitle = "รวมเพลงอิสระ Creative Commons หลายแนว",
-            url = "https://freemusicarchive.org/",
+            url = "https://freemusicarchive.org/home",
             badge = "CC License"
         ),
         FreeMusicWebsite(
             id = "jamendo",
-            name = "Jamendo Music",
-            subtitle = "ฟังและดาวน์โหลดเพลงฟรีจากศิลปินทั่วโลก",
-            url = "https://www.jamendo.com/start",
+            name = "Jamendo Explore",
+            subtitle = "ค้นหาและฟังเพลงฟรีจากศิลปินทั่วโลก",
+            url = "https://www.jamendo.com/explore",
             badge = "เพลงสากลฟรี"
         ),
         FreeMusicWebsite(
             id = "incompetech",
             name = "Incompetech Royalty-Free",
             subtitle = "ดนตรีบรรเลงฟรีสำหรับเปิดคลอและงานเลี้ยง",
-            url = "https://incompetech.com/music/royalty-free/",
+            url = "https://incompetech.com/music/royalty-free/music.html",
             badge = "บรรเลงฟรี"
-        ),
-        FreeMusicWebsite(
-            id = "musopen",
-            name = "Musopen Public Domain",
-            subtitle = "เพลงคลาสสิกและเสียงดนตรี Public Domain ฟรี",
-            url = "https://musopen.org/music/",
-            badge = "Public Domain"
         )
     )
 
@@ -266,10 +259,8 @@ object OnlineMusicService {
                 val metaUrl = "https://archive.org/metadata/$encodedId"
                 val body = httpGet(metaUrl)
                 val root = JSONObject(body)
-                val server = root.optString("server").ifBlank { root.optString("d1") }
-                val dir = root.optString("dir")
                 val files = root.optJSONArray("files")
-                if (server.isBlank() || dir.isBlank() || files == null) {
+                if (files == null) {
                     return@withContext Result.failure(IllegalStateException("ไม่พบไฟล์เสียงที่เปิดเล่นได้ในรายการนี้"))
                 }
 
@@ -305,7 +296,7 @@ object OnlineMusicService {
                 val encodedFile = chosenName.split("/").joinToString("/") { seg ->
                     URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
                 }
-                val streamUrl = "https://$server$dir/$encodedFile"
+                val streamUrl = "https://archive.org/download/$encodedId/$encodedFile"
                 val fileTitle = chosenName.substringAfterLast("/").substringBeforeLast(".")
                 Result.success(
                     ResolvedOnlineAudio(

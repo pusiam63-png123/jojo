@@ -3,12 +3,17 @@ package com.example.ui.screens
 import android.annotation.SuppressLint
 import android.view.View
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -135,6 +140,13 @@ fun OnlineHubScreen(
         if (OnlineMusicService.isValidHttpUrl(url)) {
             onPauseLocalAudio()
             embeddedUrl = url
+        }
+    }
+
+    // Auto-load first batch of free playable tracks when entering Online Hub
+    LaunchedEffect(Unit) {
+        if (onlineResults.isEmpty() && !onlineLoading && onlineError == null) {
+            onSearchOnline(onlineQuery.ifBlank { "เพลงวัยรุ่น" })
         }
     }
 
@@ -572,7 +584,7 @@ fun OnlineHubScreen(
                         ) {
                             Icon(Icons.Rounded.Usb, contentDescription = null, tint = GoldBright, modifier = Modifier.size(24.dp))
                             Text(
-                                text = "เคล็ดลับ: สามารถดาวน์โหลดไฟล์ MP3 ฟรีจาก Pixabay / Free Music Archive / Internet Archive ใส่แฟลชไดรฟ์ USB แล้วเสียบสแกนเข้าแอปเพื่อร้องออฟไลน์ได้ทันที (เพลงที่มีลิขสิทธิ์แนะนำเปิดผ่าน YouTube คาราโอเกะโดยตรง)",
+                                text = "เคล็ดลับ: สามารถดาวน์โหลดไฟล์ MP3 ฟรีจาก Soundimage / Free Music Archive / Internet Archive ใส่แฟลชไดรฟ์ USB แล้วเสียบสแกนเข้าแอปเพื่อร้องออฟไลน์ได้ทันที (เพลงที่มีลิขสิทธิ์แนะนำเปิดผ่าน YouTube คาราโอเกะโดยตรง)",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
                             )
                         }
@@ -818,11 +830,13 @@ fun WebKaraokeStageScreen(
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var activeUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
     var activeTitle by remember { mutableStateOf("MugOke คาราโอเกะออนไลน์") }
     var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
     var showUrlBar by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableIntStateOf(0) }
+    var pageError by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var customVideoView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -840,10 +854,33 @@ fun WebKaraokeStageScreen(
             activeTitle = newTitle
             urlInput = clean
             showUrlBar = false
+            pageError = null
             onPauseLocalAudio()
             webViewRef?.loadUrl(clean)
         } else {
             onNotify("ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https://")
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> webViewRef?.onPause()
+                Lifecycle.Event.ON_RESUME -> webViewRef?.onResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            try { customViewCallback?.onCustomViewHidden() } catch (_: Exception) { }
+            customVideoView = null
+            customViewCallback = null
+            webViewRef?.apply {
+                stopLoading()
+                destroy()
+            }
+            webViewRef = null
         }
     }
 
@@ -857,19 +894,6 @@ fun WebKaraokeStageScreen(
             showUrlBar -> showUrlBar = false
             webViewRef?.canGoBack() == true -> webViewRef?.goBack()
             onClose != null -> onClose()
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            try { customViewCallback?.onCustomViewHidden() } catch (_: Exception) { }
-            customVideoView = null
-            customViewCallback = null
-            webViewRef?.apply {
-                stopLoading()
-                destroy()
-            }
-            webViewRef = null
         }
     }
 
@@ -1035,6 +1059,40 @@ fun WebKaraokeStageScreen(
                 )
             }
 
+            if (pageError != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0x33EF4444))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = pageError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFFFCA5A5)),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                loadTarget("https://mugoke.com/", "MugOke คาราโอเกะ")
+                            }
+                        ) {
+                            Text("หน้าหลัก", color = GoldBright)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                pageError = null
+                                webViewRef?.reload()
+                            }
+                        ) {
+                            Text("ลองใหม่", color = TextWhite)
+                        }
+                    }
+                }
+            }
+
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
@@ -1047,13 +1105,47 @@ fun WebKaraokeStageScreen(
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        // Remove '; wv' marker so YouTube/MugOke HTML5 players render cleanly
+                        val defaultUa = settings.userAgentString.orEmpty()
+                        if (defaultUa.contains("; wv")) {
+                            settings.userAgentString = defaultUa.replace("; wv", "")
+                        }
                         webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                pageError = null
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 if (!url.isNullOrBlank()) {
                                     activeUrl = url
                                     urlInput = url
                                 }
                                 view?.title?.takeIf { it.isNotBlank() }?.let { activeTitle = it }
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?
+                            ) {
+                                val code = errorResponse?.statusCode ?: return
+                                if (request?.isForMainFrame == true && code >= 400) {
+                                    pageError = if (code == 404) {
+                                        "ไม่พบหน้าเว็บนี้ (404) — กด \"หน้าหลัก\" เพื่อเปิดคาราโอเกะที่ใช้ได้ทันที"
+                                    } else {
+                                        "เว็บไซต์ตอบกลับผิดพลาด (HTTP $code) — ลองกดเปิดหน้าหลักหรือในเบราว์เซอร์"
+                                    }
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    pageError = "โหลดหน้าเว็บไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ต หรือกดปุ่มเปิดในเบราว์เซอร์"
+                                }
                             }
 
                             override fun shouldOverrideUrlLoading(

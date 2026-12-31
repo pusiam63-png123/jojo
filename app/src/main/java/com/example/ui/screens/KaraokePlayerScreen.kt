@@ -89,7 +89,6 @@ import com.example.data.MixerStateEntity
 import com.example.data.SongEntity
 import com.example.ui.components.KaraokeCard
 import com.example.ui.components.SongCodeChip
-import com.example.ui.components.SongCoverImage
 import com.example.ui.components.VuMeterBar
 import com.example.ui.theme.BgObsidian
 import com.example.ui.theme.GoldBorder
@@ -164,6 +163,21 @@ fun KaraokePlayerScreen(
     val safeDur = durationMs.coerceAtLeast(1000L)
     val progress = (positionMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var videoPlayerRef by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    var videoError by remember(currentSong?.sourceUri) { mutableStateOf<String?>(null) }
+
+    val handleSeek: (Long) -> Unit = { targetMs ->
+        if (currentSong?.isVideo == true && currentSong.sourceUri != null) {
+            try { videoViewRef?.seekTo(targetMs.toInt()) } catch (_: Exception) { }
+        }
+        onSeek(targetMs)
+    }
+
+    // Keep MP4 VideoView volume synced with Mixer Master/Music faders
+    LaunchedEffect(videoPlayerRef, mixer.masterVolume, mixer.musicVolume, isFadingOut) {
+        val vol = if (isFadingOut) 0.25f else (mixer.masterVolume * mixer.musicVolume).coerceIn(0f, 1f)
+        try { videoPlayerRef?.setVolume(vol, vol) } catch (_: Exception) { }
+    }
 
     // Reliable real-time polling for real VideoView playback (fixes stale progress/lyrics on MP4s)
     LaunchedEffect(videoViewRef, currentSong?.sourceUri, isPlaying) {
@@ -173,7 +187,7 @@ fun KaraokePlayerScreen(
             try {
                 val dur = vv.duration.toLong().coerceAtLeast(0L)
                 val pos = vv.currentPosition.toLong().coerceAtLeast(0L)
-                onVideoSync(pos, dur, vv.isPlaying)
+                if (dur > 0L) onVideoSync(pos, dur, vv.isPlaying)
             } catch (_: Exception) { }
             delay(250L)
         }
@@ -202,32 +216,60 @@ fun KaraokePlayerScreen(
                     .background(Color(0xFF0A0915))
             ) {
                 if (currentSong?.isVideo == true && currentSong.sourceUri != null) {
-                    val uri = remember(currentSong.sourceUri) { Uri.parse(currentSong.sourceUri) }
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                videoViewRef = this
-                                setVideoURI(uri)
-                                setOnPreparedListener { mp ->
-                                    val vol = (mixer.masterVolume * mixer.musicVolume).coerceIn(0f, 1f)
-                                    mp.setVolume(vol, vol)
-                                    if (isPlaying) start()
+                    val sourceStr = currentSong.sourceUri
+                    androidx.compose.runtime.key(sourceStr) {
+                        val uri = remember(sourceStr) { Uri.parse(sourceStr) }
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    videoViewRef = this
+                                    videoError = null
+                                    setVideoURI(uri)
+                                    setOnPreparedListener { mp ->
+                                        videoPlayerRef = mp
+                                        videoError = null
+                                        val vol = (mixer.masterVolume * mixer.musicVolume).coerceIn(0f, 1f)
+                                        try { mp.setVolume(vol, vol) } catch (_: Exception) { }
+                                        if (isPlaying) start()
+                                    }
+                                    setOnErrorListener { _, what, extra ->
+                                        videoError = "ไม่สามารถเปิดไฟล์วิดีโอนี้ได้ ($what/$extra) — กรุณาตรวจสอบไฟล์หรือ USB"
+                                        true
+                                    }
+                                    setOnCompletionListener {
+                                        onVideoCompleted()
+                                    }
                                 }
-                                setOnCompletionListener {
-                                    onVideoCompleted()
-                                }
-                            }
-                        },
-                        update = { view ->
-                            videoViewRef = view
-                            if (isPlaying && !view.isPlaying) {
-                                view.start()
-                            } else if (!isPlaying && view.isPlaying) {
-                                view.pause()
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                            },
+                            update = { view ->
+                                videoViewRef = view
+                                try {
+                                    if (isPlaying && !view.isPlaying && videoError == null) {
+                                        view.start()
+                                    } else if (!isPlaying && view.isPlaying) {
+                                        view.pause()
+                                    }
+                                } catch (_: Exception) { }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    videoError?.let { errText ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xCC080810))
+                                .padding(20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = errText,
+                                color = Color(0xFFF87171),
+                                style = MaterialTheme.typography.titleSmall,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 } else {
                 // Luxury Neon Stage Backdrop + Live Equalizer Visualizer + Lyrics Overlay
                 val previewPainter = if (LocalInspectionMode.current) {
@@ -364,7 +406,7 @@ fun KaraokePlayerScreen(
                                         color = if (isActive) GoldBorder else Color.Transparent,
                                         shape = RoundedCornerShape(10.dp)
                                     )
-                                    .clickable { onSeek(line.timeSec * 1000L) }
+                                    .clickable { handleSeek(line.timeSec * 1000L) }
                                     .padding(horizontal = 16.dp, vertical = 6.dp)
                             )
                         }
@@ -402,7 +444,7 @@ fun KaraokePlayerScreen(
                     )
                     Slider(
                         value = progress,
-                        onValueChange = { onSeek((it * safeDur).toLong()) },
+                        onValueChange = { handleSeek((it * safeDur).toLong()) },
                         modifier = Modifier.weight(1f),
                         colors = SliderDefaults.colors(
                             thumbColor = GoldBright,

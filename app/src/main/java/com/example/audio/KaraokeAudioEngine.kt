@@ -85,6 +85,9 @@ class KaraokeAudioEngine(private val context: Context) {
     private val _isFadingOut = MutableStateFlow(false)
     val isFadingOut: StateFlow<Boolean> = _isFadingOut.asStateFlow()
 
+    private val _isBuffering = MutableStateFlow(false)
+    val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
+
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
@@ -201,11 +204,21 @@ class KaraokeAudioEngine(private val context: Context) {
                         .build()
                 )
                 if (isRemoteStream) {
+                    _isBuffering.value = true
                     setDataSource(rawSource)
                 } else {
+                    _isBuffering.value = false
                     setDataSource(context, Uri.parse(rawSource))
                 }
+                setOnInfoListener { _, what, _ ->
+                    when (what) {
+                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> _isBuffering.value = true
+                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> _isBuffering.value = false
+                    }
+                    false
+                }
                 setOnPreparedListener { player ->
+                    _isBuffering.value = false
                     val dur = player.duration.toLong()
                     _durationMs.value = if (dur > 1000L) dur else (song.durationSec * 1000L).coerceAtLeast(1000L)
                     attachEffects(player.audioSessionId)
@@ -217,13 +230,19 @@ class KaraokeAudioEngine(private val context: Context) {
                     }
                 }
                 setOnCompletionListener {
+                    _isBuffering.value = false
                     _isPlaying.value = false
                     _vuLeft.value = 0f
                     _vuRight.value = 0f
                     onTrackComplete?.invoke()
                 }
                 setOnErrorListener { _, what, extra ->
-                    _lastError.value = "ไม่สามารถเล่นไฟล์เสียงนี้ได้ (code $what/$extra)"
+                    _isBuffering.value = false
+                    _lastError.value = if (isRemoteStream) {
+                        "สตรีมออนไลน์ไม่สำเร็จ กรุณาลองเพลงอื่นหรือตรวจอินเทอร์เน็ต ($what/$extra)"
+                    } else {
+                        "ไม่สามารถเล่นไฟล์เสียงนี้ได้ ($what/$extra)"
+                    }
                     _isPlaying.value = false
                     true
                 }
@@ -231,6 +250,7 @@ class KaraokeAudioEngine(private val context: Context) {
             }
             mediaPlayer = mp
         } catch (e: Exception) {
+            _isBuffering.value = false
             _lastError.value = "เปิดไฟล์ไม่สำเร็จ: ${e.message ?: "Unknown error"}"
             _isPlaying.value = false
         }
@@ -271,9 +291,11 @@ class KaraokeAudioEngine(private val context: Context) {
         val bal = currentMixer.balance.coerceIn(-1f, 1f)
         val leftGain = if (bal > 0f) baseGain * (1f - bal * 0.85f) else baseGain
         val rightGain = if (bal < 0f) baseGain * (1f + bal * 0.85f) else baseGain
-        mp.setVolume(leftGain, rightGain)
+        try {
+            mp.setVolume(leftGain, rightGain)
+        } catch (_: Exception) { }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && mp.isPlaying) {
+        if (mp.isPlaying) {
             try {
                 val pitchFactor = 2.0.pow(currentMixer.pitchSemitones.toDouble() / 12.0).toFloat()
                     .coerceIn(0.5f, 2.0f)
@@ -726,6 +748,7 @@ class KaraokeAudioEngine(private val context: Context) {
         fadeJob = null
         fadeMultiplier = 1.0f
         _isFadingOut.value = false
+        _isBuffering.value = false
         _isPlaying.value = false
         synthJob?.cancel()
         synthJob = null
