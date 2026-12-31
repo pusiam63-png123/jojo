@@ -1,0 +1,6 @@
+{
+  "name": "ช่างโจ Karaoke",
+  "description": "ช่างโจ ช่างโจโจ้โกโกบา KARAOKE PRO — FULL OPTION",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

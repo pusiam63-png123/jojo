@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">ช่างโจ Karaoke</string>
+    <string name="brand_line_1">ช่างโจ ช่างโจโจ้โกโกบา</string>
+    <string name="brand_line_2">KARAOKE PRO — FULL OPTION</string>
+    <string name="brand_short">ช่างโจ</string>
+    <string name="demo_mode_badge">DEMO • Local DB</string>
+    <string name="search_placeholder">ค้นหาชื่อเพลง ศิลปิน หรือรหัส...</string>
+</resources>
